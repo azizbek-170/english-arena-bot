@@ -5,12 +5,19 @@ Ishga tushirish:
     python main.py
 """
 
+import asyncio
 import logging
 import os
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from telegram.ext import Application, CallbackQueryHandler, CommandHandler, MessageHandler, filters
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    MessageHandler,
+    filters,
+)
 
 from bot import database as db
 from bot import keyboards as kb
@@ -40,17 +47,26 @@ def start_health_server():
         return None
 
     class HealthHandler(BaseHTTPRequestHandler):
-        def _reply(self):
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.end_headers()
-            self.wfile.write(b"ok")
+        def _handle(self, head_only: bool = False):
+            path = self.path.split("?", 1)[0]
+            if path == "/health":
+                body = b"ok"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                if not head_only:
+                    self.wfile.write(body)
+            else:
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
 
         def do_GET(self):
-            self._reply()
+            self._handle(head_only=False)
 
         def do_HEAD(self):
-            self._reply()
+            self._handle(head_only=True)
 
         def log_message(self, fmt, *args):
             logger.debug("health: " + fmt, *args)
@@ -95,7 +111,16 @@ async def text_router(update, context):
     if text in (kb.BTN_ADMIN, kb.BTN_ENGLISH, kb.BTN_LOGIN):
         context.user_data["flow"] = None
         context.user_data["quiz"] = None
-        for key in ("new_arena", "new_q", "new_user", "reg", "edit_user_id", "edit_q", "import_arena_id", "search_arena_id"):
+        for key in (
+            "new_arena",
+            "new_q",
+            "new_user",
+            "reg",
+            "edit_user_id",
+            "edit_q",
+            "import_arena_id",
+            "search_arena_id",
+        ):
             context.user_data.pop(key, None)
         if text == kb.BTN_ADMIN:
             if update.effective_user.id != ADMIN_ID:
@@ -209,15 +234,21 @@ async def callback_router(update, context):
     if head == "qdelmode" and len(p) == 2:
         return await admin_h.questions_list(update, context, int(p[1]), delete_mode=True)
     if head == "qdelmode" and len(p) == 3:
-        return await admin_h.questions_list(update, context, int(p[1]), delete_mode=True, page=int(p[2]))
+        return await admin_h.questions_list(
+            update, context, int(p[1]), delete_mode=True, page=int(p[2])
+        )
     if head == "qinfo" and len(p) == 3:
         return await admin_h.question_info(update, context, int(p[1]), int(p[2]))
     if head == "qedit" and len(p) == 3:
         return await admin_h.question_edit_menu(update, context, int(p[1]), int(p[2]))
     if head == "qef" and len(p) == 4:
-        return await admin_h.question_edit_field_start(update, context, int(p[1]), int(p[2]), p[3])
+        return await admin_h.question_edit_field_start(
+            update, context, int(p[1]), int(p[2]), p[3]
+        )
     if head == "qecorr" and len(p) == 4:
-        return await admin_h.question_edit_correct(update, context, int(p[1]), int(p[2]), p[3])
+        return await admin_h.question_edit_correct(
+            update, context, int(p[1]), int(p[2]), p[3]
+        )
     if head == "qdel" and len(p) == 3:
         return await admin_h.question_delete(update, context, int(p[1]), int(p[2]))
     if head == "qexport" and len(p) == 2:
@@ -301,7 +332,9 @@ async def document_router(update, context):
     if context.user_data.get("flow") == "q_import_csv":
         await admin_h.question_import_document(update, context)
         return
-    await update.message.reply_text("Hozir hujjat qabul qilinmaydi. CSV import uchun admin paneldan foydalaning.")
+    await update.message.reply_text(
+        "Hozir hujjat qabul qilinmaydi. CSV import uchun admin paneldan foydalaning."
+    )
 
 
 async def cancel_flow(update, context):
@@ -335,9 +368,7 @@ def main():
     application.run_polling(allowed_updates=["message", "callback_query"])
 
 
-import asyncio
-
 if __name__ == "__main__":
-  loop = asyncio.new_event_loop()
-  asyncio.set_event_loop(loop)
-  main()
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    main()
