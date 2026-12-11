@@ -8,6 +8,7 @@ Ishga tushirish:
 import asyncio
 import logging
 import os
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -25,6 +26,7 @@ from bot.config import ADMIN_ID, BOT_TOKEN
 from bot.handlers import admin as admin_h
 from bot.handlers import quiz as quiz_h
 from bot.handlers import start as start_h
+from bot.security import callback_allowed, flow_allowed
 from bot.utils import safe_edit
 
 logging.basicConfig(
@@ -151,6 +153,11 @@ async def text_router(update, context):
         return
 
     if flow in TEXT_FLOWS:
+        if not flow_allowed(flow, update.effective_user.id):
+            # Admin oqimi admin bo'lmagan foydalanuvchida qolib ketgan bo'lsa
+            context.user_data["flow"] = None
+            await update.message.reply_text("⛔ Bu amal faqat admin uchun.")
+            return
         await TEXT_FLOWS[flow](update, context)
         return
 
@@ -169,11 +176,17 @@ async def text_router(update, context):
 # =========================================================================== #
 async def callback_router(update, context):
     query = update.callback_query
-    await query.answer()
-
     data = query.data or ""
     p = data.split(":")
     head = p[0]
+
+    # Markaziy admin tekshiruvi: ochiq ro'yxatda bo'lmagan barcha tugmalar faqat admin uchun.
+    if not callback_allowed(head, update.effective_user.id):
+        logger.warning("Ruxsatsiz admin callback: user=%s data=%r", update.effective_user.id, data)
+        await query.answer("⛔ Bu amal faqat admin uchun.", show_alert=True)
+        return
+
+    await query.answer()
 
     if head == "noop":
         return
@@ -329,7 +342,9 @@ async def callback_router(update, context):
 # Botni ishga tushirish
 # =========================================================================== #
 async def document_router(update, context):
-    if context.user_data.get("flow") == "q_import_csv":
+    if context.user_data.get("flow") == "q_import_csv" and flow_allowed(
+        "q_import_csv", update.effective_user.id
+    ):
         await admin_h.question_import_document(update, context)
         return
     await update.message.reply_text(
@@ -348,12 +363,26 @@ async def cancel_flow(update, context):
     await update.message.reply_text("Bekor qilinadigan jarayon yo'q.")
 
 
+async def on_startup(application):
+    await db.open_pool()
+
+
+async def on_shutdown(application):
+    await db.close_pool()
+
+
 def main():
     start_health_server()
     db.init_db()
     logger.info("Ma'lumotlar bazasi tayyor")
 
-    application = Application.builder().token(BOT_TOKEN).build()
+    application = (
+        Application.builder()
+        .token(BOT_TOKEN)
+        .post_init(on_startup)
+        .post_shutdown(on_shutdown)
+        .build()
+    )
 
     application.add_handler(CommandHandler("start", start_h.cmd_start))
     application.add_handler(CommandHandler("login", start_h.login_command))
@@ -369,6 +398,9 @@ def main():
 
 
 if __name__ == "__main__":
+    if sys.platform == "win32":
+        # psycopg async rejimi Windows'dagi standart Proactor loop bilan ishlamaydi
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     main()

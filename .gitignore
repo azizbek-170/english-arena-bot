@@ -16,3 +16,4 @@ bot_restart.log
 .idea/
 .vscode/
 Thumbs.db
+.pytest_cache/

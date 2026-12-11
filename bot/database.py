@@ -1,7 +1,9 @@
 """PostgreSQL bilan ishlash: jadvallar, userlar, arenalar, savollar va natijalar."""
 
+import asyncio
 import hashlib
 import json
+import logging
 import random
 import re
 import secrets
@@ -10,6 +12,7 @@ from contextlib import closing
 import psycopg
 from psycopg import sql
 from psycopg.rows import dict_row
+from psycopg_pool import AsyncConnectionPool
 
 from .config import (
     DATABASE_URL,
@@ -22,7 +25,12 @@ from .config import (
 from .utils import normalize_answer
 
 _PBKDF2_ROUNDS = 100_000
-_APOSTROPHES = "\u2018\u2019\u02bc\u201a\u2032\u0060\uff07"
+_APOSTROPHES = "\u2018\u2019\u02bb\u02bc\u201a\u2032\u0060\uff07"
+
+
+logger = logging.getLogger(__name__)
+
+_pool: AsyncConnectionPool | None = None
 
 
 def normalize_login(value: str) -> str:
@@ -34,16 +42,56 @@ def normalize_login(value: str) -> str:
     return re.sub(r"\s+", " ", text).lower()
 
 
-def get_connection():
+def _conninfo() -> str:
     if DATABASE_URL:
-        return psycopg.connect(DATABASE_URL)
-    return psycopg.connect(
+        return DATABASE_URL
+    return psycopg.conninfo.make_conninfo(
         host=DB_HOST,
         port=DB_PORT,
         dbname=DB_NAME,
         user=DB_USER,
         password=DB_PASSWORD,
     )
+
+
+def get_connection():
+    """Sinxron ulanish: faqat ishga tushishdagi migratsiyalar uchun."""
+    return psycopg.connect(_conninfo())
+
+
+async def open_pool(min_size: int = 1, max_size: int = 5):
+    """Async ulanishlar pool'ini ochadi (bot ishga tushganda bir marta)."""
+    global _pool
+    if _pool is not None:
+        return _pool
+    _pool = AsyncConnectionPool(
+        _conninfo(),
+        min_size=min_size,
+        max_size=max_size,
+        open=False,
+        # PgBouncer (transaction mode) bilan muammo bo'lmasligi uchun
+        # server-side prepared statement'larni o'chirib qo'yamiz.
+        kwargs={"prepare_threshold": None, "row_factory": dict_row},
+        # Bepul hostinglar uzoq turgan ulanishlarni uzib qo'yadi: berishdan oldin tekshiramiz.
+        check=AsyncConnectionPool.check_connection,
+        max_idle=300,
+    )
+    await _pool.open(wait=True, timeout=30)
+    logger.info("DB pool ochildi (min=%s, max=%s)", min_size, max_size)
+    return _pool
+
+
+async def close_pool():
+    global _pool
+    if _pool is not None:
+        await _pool.close()
+        _pool = None
+
+
+def _get_pool() -> AsyncConnectionPool:
+    if _pool is None:
+        raise RuntimeError("DB pool ochilmagan: avval open_pool() chaqiring")
+    return _pool
 
 
 def _target_db_name() -> str:
@@ -85,27 +133,23 @@ def ensure_database_exists():
         cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(_target_db_name())))
 
 
-def _fetchone(query, params=None):
-    with closing(get_connection()) as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(query, params or ())
-            return cur.fetchone()
+async def _fetchone(query, params=None):
+    async with _get_pool().connection() as conn:
+        cur = await conn.execute(query, params or ())
+        return await cur.fetchone()
 
 
-def _fetchall(query, params=None):
-    with closing(get_connection()) as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(query, params or ())
-            return cur.fetchall()
+async def _fetchall(query, params=None):
+    async with _get_pool().connection() as conn:
+        cur = await conn.execute(query, params or ())
+        return await cur.fetchall()
 
 
-def _execute(query, params=None, returning=False):
-    with closing(get_connection()) as conn:
-        with conn.cursor(row_factory=dict_row) as cur:
-            cur.execute(query, params or ())
-            row = cur.fetchone() if returning else None
-        conn.commit()
-        return row
+async def _execute(query, params=None, returning=False):
+    # pool.connection() blokdan chiqqanda tranzaksiyani o'zi commit qiladi
+    async with _get_pool().connection() as conn:
+        cur = await conn.execute(query, params or ())
+        return await cur.fetchone() if returning else None
 
 
 # --------------------------------------------------------------------------- #
@@ -128,6 +172,15 @@ def verify_password(password: str, stored: str) -> bool:
         return secrets.compare_digest(candidate, digest)
     except (ValueError, TypeError):
         return False
+
+
+async def hash_password_async(password: str) -> str:
+    """PBKDF2 og'ir hisob: event loop'ni to'smaslik uchun alohida thread'da."""
+    return await asyncio.to_thread(hash_password, password)
+
+
+async def verify_password_async(password: str, stored: str) -> bool:
+    return await asyncio.to_thread(verify_password, password, stored)
 
 
 # --------------------------------------------------------------------------- #
@@ -225,27 +278,42 @@ def init_db():
             )
             if not cur.fetchone():
                 cur.execute(ddl)
+        # Login bo'yicha tez qidirish uchun normallashtirilgan ifodaga indeks
+        cur.execute(
+            sql.SQL("CREATE INDEX IF NOT EXISTS users_login_norm_idx ON users ({expr})").format(
+                expr=_LOGIN_NORM_SQL
+            )
+        )
         conn.commit()
+
+
+# normalize_login() ning SQL'dagi aynan o'xshashi (indeks ham shu ifoda bo'yicha).
+_LOGIN_NORM_SQL = sql.SQL(
+    "lower(btrim(regexp_replace(translate(login, {src}, {dst}), '\\s+', ' ', 'g')))"
+).format(
+    src=sql.Literal(_APOSTROPHES + "\u00a0"),
+    dst=sql.Literal("'" * len(_APOSTROPHES) + " "),
+)
 
 
 # --------------------------------------------------------------------------- #
 # Userlar
 # --------------------------------------------------------------------------- #
-def get_user_by_telegram(telegram_id: int):
-    return _fetchone("SELECT * FROM users WHERE telegram_id = %s", (telegram_id,))
+async def get_user_by_telegram(telegram_id: int):
+    return await _fetchone("SELECT * FROM users WHERE telegram_id = %s", (telegram_id,))
 
 
-def get_user_by_id(user_id: int):
-    return _fetchone("SELECT * FROM users WHERE id = %s", (user_id,))
+async def get_user_by_id(user_id: int):
+    return await _fetchone("SELECT * FROM users WHERE id = %s", (user_id,))
 
 
-def save_quiz_state(telegram_id: int, quiz_state):
+async def save_quiz_state(telegram_id: int, quiz_state):
     payload = json.dumps(quiz_state, ensure_ascii=False, default=str) if quiz_state is not None else None
-    _execute("UPDATE users SET quiz_state = %s WHERE telegram_id = %s", (payload, telegram_id))
+    await _execute("UPDATE users SET quiz_state = %s WHERE telegram_id = %s", (payload, telegram_id))
 
 
-def load_quiz_state(telegram_id: int):
-    row = _fetchone("SELECT quiz_state FROM users WHERE telegram_id = %s", (telegram_id,))
+async def load_quiz_state(telegram_id: int):
+    row = await _fetchone("SELECT quiz_state FROM users WHERE telegram_id = %s", (telegram_id,))
     if not row or not row.get("quiz_state"):
         return None
     try:
@@ -254,158 +322,158 @@ def load_quiz_state(telegram_id: int):
         return None
 
 
-def clear_quiz_state(telegram_id: int):
-    _execute("UPDATE users SET quiz_state = NULL WHERE telegram_id = %s", (telegram_id,))
+async def clear_quiz_state(telegram_id: int):
+    await _execute("UPDATE users SET quiz_state = NULL WHERE telegram_id = %s", (telegram_id,))
 
 
-def get_user_by_login(login: str):
-    target = normalize_login(login)
-    for user in _fetchall("SELECT * FROM users"):
-        if normalize_login(user["login"]) == target:
-            return user
-    return None
+async def get_user_by_login(login: str):
+    """Loginni normallashtirilgan ko'rinishda qidiradi (indeks bo'yicha, butun jadvalni o'qimasdan)."""
+    query = sql.SQL("SELECT * FROM users WHERE {expr} = %s ORDER BY id LIMIT 1").format(
+        expr=_LOGIN_NORM_SQL
+    )
+    return await _fetchone(query, (normalize_login(login),))
 
 
-def list_users():
-    return _fetchall("SELECT * FROM users ORDER BY id")
+async def list_users():
+    return await _fetchall("SELECT * FROM users ORDER BY id")
 
 
-def ensure_admin(telegram_id: int, name: str):
+async def ensure_admin(telegram_id: int, name: str):
     """Admin birinchi /start bosganda uni bazaga kiritadi yoki rolini tasdiqlaydi."""
-    existing = get_user_by_telegram(telegram_id)
+    existing = await get_user_by_telegram(telegram_id)
     if existing:
-        return _execute(
+        return await _execute(
             "UPDATE users SET role = 'admin', registered = TRUE WHERE id = %s RETURNING *",
             (existing["id"],),
             returning=True,
         )
     login = f"admin_{telegram_id}"
-    if get_user_by_login(login):
+    if await get_user_by_login(login):
         login = f"admin_{telegram_id}_{secrets.token_hex(3)}"
-    return _execute(
+    return await _execute(
         """
         INSERT INTO users (telegram_id, name, login, password, role, registered)
         VALUES (%s, %s, %s, %s, 'admin', TRUE)
         RETURNING *
         """,
-        (telegram_id, name or "Admin", login, hash_password(secrets.token_urlsafe(16))),
+        (telegram_id, name or "Admin", login, await hash_password_async(secrets.token_urlsafe(16))),
         returning=True,
     )
 
 
-def ensure_public_user(telegram_id: int, name: str):
+async def ensure_public_user(telegram_id: int, name: str):
     """Ommaviy foydalanuvchini /start bosishi bilanoq ro'yxatdan o'tkazadi."""
-    existing = get_user_by_telegram(telegram_id)
+    existing = await get_user_by_telegram(telegram_id)
     if existing:
         if existing["registered"]:
             return existing
-        return _execute(
+        return await _execute(
             "UPDATE users SET registered = TRUE WHERE id = %s RETURNING *",
             (existing["id"],),
             returning=True,
         )
     login = f"tg_{telegram_id}"
-    if get_user_by_login(login):
+    if await get_user_by_login(login):
         login = f"tg_{telegram_id}_{secrets.token_hex(3)}"
-    return _execute(
+    return await _execute(
         """
         INSERT INTO users (telegram_id, name, login, password, role, registered)
         VALUES (%s, %s, %s, %s, 'user', TRUE)
         RETURNING *
         """,
-        (telegram_id, name or "Foydalanuvchi", login, hash_password(secrets.token_urlsafe(16))),
+        (telegram_id, name or "Foydalanuvchi", login, await hash_password_async(secrets.token_urlsafe(16))),
         returning=True,
     )
 
 
-def create_user(name: str, login: str, password: str):
-    return _execute(
+async def create_user(name: str, login: str, password: str):
+    return await _execute(
         """
         INSERT INTO users (name, login, password, role, registered)
         VALUES (%s, %s, %s, 'user', FALSE)
         RETURNING *
         """,
-        (name, login, hash_password(password)),
+        (name, login, await hash_password_async(password)),
         returning=True,
     )
 
 
-def register_user(user_id: int, telegram_id: int):
-    return _execute(
+async def register_user(user_id: int, telegram_id: int):
+    return await _execute(
         "UPDATE users SET telegram_id = %s, registered = TRUE WHERE id = %s RETURNING *",
         (telegram_id, user_id),
         returning=True,
     )
 
 
-def update_user(user_id: int, **fields):
+async def update_user(user_id: int, **fields):
     allowed = {"name", "login", "password", "role"}
     sets, values = [], []
     for key, value in fields.items():
         if key in allowed:
             if key == "password":
-                value = hash_password(value)
+                value = await hash_password_async(value)
             sets.append(f"{key} = %s")
             values.append(value)
     if not sets:
-        return get_user_by_id(user_id)
+        return await get_user_by_id(user_id)
     values.append(user_id)
-    return _execute(
+    return await _execute(
         f"UPDATE users SET {', '.join(sets)} WHERE id = %s RETURNING *",
         tuple(values),
         returning=True,
     )
 
 
-def delete_user(user_id: int):
-    _execute("DELETE FROM users WHERE id = %s", (user_id,))
+async def delete_user(user_id: int):
+    await _execute("DELETE FROM users WHERE id = %s", (user_id,))
 
 
 # --------------------------------------------------------------------------- #
 # Arenalar
 # --------------------------------------------------------------------------- #
-def list_arenas():
-    return _fetchall("SELECT * FROM arenas ORDER BY id")
+async def list_arenas():
+    return await _fetchall("SELECT * FROM arenas ORDER BY id")
 
 
-def list_open_arenas():
-    return _fetchall("SELECT * FROM arenas WHERE is_open = TRUE ORDER BY id")
+async def list_open_arenas():
+    return await _fetchall("SELECT * FROM arenas WHERE is_open = TRUE ORDER BY id")
 
 
-def get_arena(arena_id: int):
-    return _fetchone("SELECT * FROM arenas WHERE id = %s", (arena_id,))
+async def get_arena(arena_id: int):
+    return await _fetchone("SELECT * FROM arenas WHERE id = %s", (arena_id,))
 
 
-def create_arena(title: str, description: str, level: str):
-    return _execute(
+async def create_arena(title: str, description: str, level: str):
+    return await _execute(
         "INSERT INTO arenas (title, description, level) VALUES (%s, %s, %s) RETURNING *",
         (title, description, level),
         returning=True,
     )
 
 
-def toggle_arena(arena_id: int):
-    return _execute(
+async def toggle_arena(arena_id: int):
+    return await _execute(
         "UPDATE arenas SET is_open = NOT is_open WHERE id = %s RETURNING *",
         (arena_id,),
         returning=True,
     )
 
 
-def delete_arena(arena_id: int):
-    _execute("DELETE FROM arenas WHERE id = %s", (arena_id,))
+async def delete_arena(arena_id: int):
+    await _execute("DELETE FROM arenas WHERE id = %s", (arena_id,))
 
 
 # --------------------------------------------------------------------------- #
 # Savollar
 # --------------------------------------------------------------------------- #
-def list_questions(arena_id: int):
-    return _fetchall("SELECT * FROM questions WHERE arena_id = %s ORDER BY id", (arena_id,))
+async def list_questions(arena_id: int):
+    return await _fetchall("SELECT * FROM questions WHERE arena_id = %s ORDER BY id", (arena_id,))
 
 
-def search_questions(arena_id: int, query: str, limit=20):
+async def search_questions(arena_id: int, query: str, limit=20):
     q = f"%{query.strip()}%"
-    return _fetchall(
+    return await _fetchall(
         """
         SELECT * FROM questions
         WHERE arena_id = %s AND (
@@ -419,12 +487,12 @@ def search_questions(arena_id: int, query: str, limit=20):
     )
 
 
-def get_question(question_id: int):
-    return _fetchone("SELECT * FROM questions WHERE id = %s", (question_id,))
+async def get_question(question_id: int):
+    return await _fetchone("SELECT * FROM questions WHERE id = %s", (question_id,))
 
 
-def add_question(arena_id, uz, en, a, b, c, d, correct, qtype="vocab"):
-    return _execute(
+async def add_question(arena_id, uz, en, a, b, c, d, correct, qtype="vocab"):
+    return await _execute(
         """
         INSERT INTO questions
             (arena_id, uz_word, en_word, opt_a, opt_b, opt_c, opt_d, correct, question_type)
@@ -436,7 +504,7 @@ def add_question(arena_id, uz, en, a, b, c, d, correct, qtype="vocab"):
     )
 
 
-def update_question(question_id: int, **fields):
+async def update_question(question_id: int, **fields):
     allowed = {"uz_word", "en_word", "opt_a", "opt_b", "opt_c", "opt_d", "correct", "question_type"}
     sets = []
     params = []
@@ -445,27 +513,27 @@ def update_question(question_id: int, **fields):
             sets.append(f"{key} = %s")
             params.append(value)
     if not sets:
-        return get_question(question_id)
+        return await get_question(question_id)
     params.append(question_id)
-    return _execute(
+    return await _execute(
         f"UPDATE questions SET {', '.join(sets)} WHERE id = %s RETURNING *",
         tuple(params),
         returning=True,
     )
 
 
-def record_question_attempt(question_id: int, is_correct: bool):
+async def record_question_attempt(question_id: int, is_correct: bool):
     if is_correct:
-        _execute("UPDATE questions SET attempt_count = attempt_count + 1 WHERE id = %s", (question_id,))
+        await _execute("UPDATE questions SET attempt_count = attempt_count + 1 WHERE id = %s", (question_id,))
     else:
-        _execute(
+        await _execute(
             "UPDATE questions SET attempt_count = attempt_count + 1, wrong_count = wrong_count + 1 WHERE id = %s",
             (question_id,),
         )
 
 
-def get_hardest_questions(limit=5):
-    return _fetchall(
+async def get_hardest_questions(limit=5):
+    return await _fetchall(
         """
         SELECT q.id, q.uz_word, q.en_word, q.question_type, q.attempt_count, q.wrong_count,
                a.title AS arena_title,
@@ -482,8 +550,8 @@ def get_hardest_questions(limit=5):
     )
 
 
-def delete_question(question_id: int):
-    _execute("DELETE FROM questions WHERE id = %s", (question_id,))
+async def delete_question(question_id: int):
+    await _execute("DELETE FROM questions WHERE id = %s", (question_id,))
 
 
 def _shuffle_options(correct_text: str, options, force_letter: str = None):
@@ -501,16 +569,16 @@ def _shuffle_options(correct_text: str, options, force_letter: str = None):
     return rest[:pos] + [correct_option] + rest[pos:], "abcd"[pos]
 
 
-def shuffle_question_options(question_id: int, force_letter: str = None):
+async def shuffle_question_options(question_id: int, force_letter: str = None):
     """Bitta savolning variantlarini aralashtirib saqlaydi."""
-    q = get_question(question_id)
+    q = await get_question(question_id)
     if not q:
         return None
     correct_text = q[f"opt_{q['correct']}"]
     opts, correct = _shuffle_options(
         correct_text, [q[f"opt_{l}"] for l in "abcd"], force_letter
     )
-    return _execute(
+    return await _execute(
         """
         UPDATE questions
         SET opt_a = %s, opt_b = %s, opt_c = %s, opt_d = %s, correct = %s
@@ -522,19 +590,19 @@ def shuffle_question_options(question_id: int, force_letter: str = None):
     )
 
 
-def shuffle_all_question_options():
+async def shuffle_all_question_options():
     """Barcha mavjud savollarning variantlarini bir marta aralashtiradi."""
     count = 0
-    with closing(get_connection()) as conn, conn.cursor(row_factory=dict_row) as cur:
-        cur.execute("SELECT * FROM questions")
-        for q in cur.fetchall():
+    async with _get_pool().connection() as conn, conn.cursor() as cur:
+        await cur.execute("SELECT * FROM questions")
+        for q in await cur.fetchall():
             correct_text = q[f"opt_{q['correct']}"]
             opts, correct = _shuffle_options(
                 correct_text,
                 [q[f"opt_{l}"] for l in "abcd"],
                 "abcd"[q["id"] % 4],
             )
-            cur.execute(
+            await cur.execute(
                 """
                 UPDATE questions
                 SET opt_a = %s, opt_b = %s, opt_c = %s, opt_d = %s, correct = %s
@@ -543,26 +611,25 @@ def shuffle_all_question_options():
                 (*opts, correct, q["id"]),
             )
             count += 1
-        conn.commit()
     return count
 
 
-def add_questions_bulk(arena_id: int, items, qtype="vocab"):
+async def add_questions_bulk(arena_id: int, items, qtype="vocab"):
     """AI lug'atidan kelgan savollarni qo'shadi (dublikat savollarni o'tkazib yuboradi)."""
     added = 0
-    with closing(get_connection()) as conn, conn.cursor() as cur:
+    async with _get_pool().connection() as conn, conn.cursor() as cur:
         for index, item in enumerate(items):
-            cur.execute(
+            await cur.execute(
                 "SELECT 1 FROM questions WHERE arena_id = %s AND uz_word = %s AND question_type = %s",
                 (arena_id, item["uz"], qtype),
             )
-            if cur.fetchone():
+            if await cur.fetchone():
                 continue
             # a/b/c/d navbatlashib keladi -> o'quvchi faqat "a" ni bosolmaydi
             opts, correct = _shuffle_options(
                 item["en"], item["options"], "abcd"[index % 4]
             )
-            cur.execute(
+            await cur.execute(
                 """
                 INSERT INTO questions
                     (arena_id, uz_word, en_word, opt_a, opt_b, opt_c, opt_d, correct, question_type)
@@ -571,15 +638,14 @@ def add_questions_bulk(arena_id: int, items, qtype="vocab"):
                 (arena_id, item["uz"], item["en"], *opts, correct, qtype),
             )
             added += 1
-        conn.commit()
     return added
 
 
 # --------------------------------------------------------------------------- #
 # Natijalar
 # --------------------------------------------------------------------------- #
-def save_result(user_id, arena_id, score, max_score, percentage, medal):
-    return _execute(
+async def save_result(user_id, arena_id, score, max_score, percentage, medal):
+    return await _execute(
         """
         INSERT INTO results (user_id, arena_id, score, max_score, percentage, medal)
         VALUES (%s, %s, %s, %s, %s, %s)
@@ -590,8 +656,8 @@ def save_result(user_id, arena_id, score, max_score, percentage, medal):
     )
 
 
-def list_user_results(user_id, limit=10):
-    return _fetchall(
+async def list_user_results(user_id, limit=10):
+    return await _fetchall(
         """
         SELECT r.*, a.title AS arena_title, a.level AS arena_level
         FROM results r LEFT JOIN arenas a ON a.id = r.arena_id
@@ -601,8 +667,8 @@ def list_user_results(user_id, limit=10):
     )
 
 
-def get_leaderboard(limit=10):
-    return _fetchall(
+async def get_leaderboard(limit=10):
+    return await _fetchall(
         """
         SELECT
             u.name,
@@ -620,8 +686,8 @@ def get_leaderboard(limit=10):
     )
 
 
-def get_user_stats(user_id):
-    return _fetchone(
+async def get_user_stats(user_id):
+    return await _fetchone(
         """
         SELECT
             COUNT(*) AS attempts,
@@ -635,8 +701,8 @@ def get_user_stats(user_id):
     )
 
 
-def list_all_results(limit=5000):
-    return _fetchall(
+async def list_all_results(limit=5000):
+    return await _fetchall(
         """
         SELECT r.*, u.name AS user_name, u.login AS user_login, a.title AS arena_title, a.level AS arena_level
         FROM results r
@@ -649,8 +715,8 @@ def list_all_results(limit=5000):
     )
 
 
-def get_admin_stats():
-    stats = _fetchone(
+async def get_admin_stats():
+    stats = await _fetchone(
         """
         SELECT
             (SELECT COUNT(*) FROM users) AS users_count,
@@ -662,7 +728,7 @@ def get_admin_stats():
             (SELECT ROUND(AVG(percentage)::numeric, 1) FROM results) AS avg_percent
         """
     ) or {}
-    top_arenas = _fetchall(
+    top_arenas = await _fetchall(
         """
         SELECT a.title, a.level, COUNT(r.id) AS attempts,
                ROUND(AVG(r.percentage)::numeric, 1) AS avg_percent
@@ -674,5 +740,5 @@ def get_admin_stats():
         """
     )
     stats["top_arenas"] = top_arenas
-    stats["hardest_questions"] = get_hardest_questions(5)
+    stats["hardest_questions"] = await get_hardest_questions(5)
     return stats
