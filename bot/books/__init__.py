@@ -9,6 +9,7 @@ from .essential1 import ESSENTIAL_1_UNITS
 from .essential2 import ESSENTIAL_2_UNITS
 from .essential3 import ESSENTIAL_3_UNITS
 from .essential4 import ESSENTIAL_4_UNITS
+from .essential5 import ESSENTIAL_5_UNITS
 
 BOOKS = {
     "essential1": {
@@ -38,6 +39,13 @@ BOOKS = {
         "short": "Essential 4",
         "level": "B2",
         "units": ESSENTIAL_4_UNITS,
+    },
+    "essential5": {
+        "id": "essential5",
+        "title": "4000 Essential English Words 5",
+        "short": "Essential 5",
+        "level": "C1",
+        "units": ESSENTIAL_5_UNITS,
     },
 }
 

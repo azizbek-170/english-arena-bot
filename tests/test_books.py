@@ -19,7 +19,7 @@ from bot.books import (
 from bot.handlers import admin as admin_h
 
 
-BOOK_IDS = ["essential1", "essential2", "essential3", "essential4"]
+BOOK_IDS = ["essential1", "essential2", "essential3", "essential4", "essential5"]
 
 
 def _units(book_id):
