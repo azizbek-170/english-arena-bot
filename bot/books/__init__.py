@@ -8,6 +8,7 @@ import re
 from .essential1 import ESSENTIAL_1_UNITS
 from .essential2 import ESSENTIAL_2_UNITS
 from .essential3 import ESSENTIAL_3_UNITS
+from .essential4 import ESSENTIAL_4_UNITS
 
 BOOKS = {
     "essential1": {
@@ -30,6 +31,13 @@ BOOKS = {
         "short": "Essential 3",
         "level": "B1",
         "units": ESSENTIAL_3_UNITS,
+    },
+    "essential4": {
+        "id": "essential4",
+        "title": "4000 Essential English Words 4",
+        "short": "Essential 4",
+        "level": "B2",
+        "units": ESSENTIAL_4_UNITS,
     },
 }
 
@@ -62,7 +70,8 @@ def _mask_example(example: str, word: str) -> str:
     w = _clean(word)
     if not ex or not w:
         return ""
-    pattern = re.compile(rf"\b{re.escape(w)}\b", flags=re.IGNORECASE)
+    # (?<!\w)/(?!\w): "etc." kabi nuqta bilan tugaydigan so'zlar ham ishlaydi
+    pattern = re.compile(rf"(?<!\w){re.escape(w)}(?!\w)", flags=re.IGNORECASE)
     masked, n = pattern.subn("___", ex, count=1)
     if n == 0:
         # fallback: simple replace

@@ -19,7 +19,7 @@ from bot.books import (
 from bot.handlers import admin as admin_h
 
 
-BOOK_IDS = ["essential1", "essential2", "essential3"]
+BOOK_IDS = ["essential1", "essential2", "essential3", "essential4"]
 
 
 def _units(book_id):
@@ -48,8 +48,8 @@ def test_example_contains_word_and_definition_does_not_leak_it(book_id):
     for u in _units(book_id):
         for w in u["words"]:
             word = w["word"]
-            assert len(re.findall(rf"\b{re.escape(word)}\b", w["example"], re.IGNORECASE)) == 1, word
-            assert not re.search(rf"\b{re.escape(word)}\b", w["definition"], re.IGNORECASE), word
+            assert len(re.findall(rf"(?<!\w){re.escape(word)}(?!\w)", w["example"], re.IGNORECASE)) == 1, word
+            assert not re.search(rf"(?<!\w){re.escape(word)}(?!\w)", w["definition"], re.IGNORECASE), word
 
 
 @pytest.mark.parametrize("book_id", BOOK_IDS)
