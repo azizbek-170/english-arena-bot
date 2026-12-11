@@ -18,7 +18,7 @@ ADMIN_ONLY_CALLBACKS = [
     "adm_menu", "adm_users", "adm_stats", "adm_export_results",
     "arena_add", "arena_list", "arena", "atoggle", "adel", "adel_yes",
     "qadd", "qlist", "qdel", "qedit", "qef", "qexport", "qimport", "qsearch",
-    "aivocab", "booksrc", "bookq",
+    "aivocab", "booksrc", "bookq", "bookall", "bookarenas", "bookarenas_yes",
     "user_list", "user_add", "udetail", "uresults", "urexport",
     "uedit_name", "uedit_login", "uedit_pass", "udel", "udel_yes",
 ]

@@ -12,6 +12,7 @@ BOOKS = {
         "id": "essential1",
         "title": "4000 Essential English Words 1",
         "short": "Essential 1",
+        "level": "A1",
         "units": ESSENTIAL_1_UNITS,
     },
 }
@@ -131,3 +132,22 @@ def available_question_types(book_id: str, unit: int):
     if has_def:
         types.append("definition")
     return types
+
+
+QTYPE_ORDER = ("vocab", "definition", "gap")
+
+
+def build_unit_items_all_types(book_id: str, unit: int):
+    """Unit uchun mavjud barcha turdagi savollar: [(qtype, items), ...]."""
+    result = []
+    types = available_question_types(book_id, unit)
+    for qtype in QTYPE_ORDER:
+        if qtype in types:
+            items = build_question_items(book_id, unit, qtype)
+            if items:
+                result.append((qtype, items))
+    return result
+
+
+def unit_arena_title(book: dict, unit: int) -> str:
+    return f"{book['short']} · Unit {unit}"

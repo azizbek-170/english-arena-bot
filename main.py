@@ -294,6 +294,12 @@ async def callback_router(update, context):
         return await admin_h.book_units(update, context, p[1], int(p[2]), page=int(p[3]))
     if head == "booku" and len(p) == 4:
         return await admin_h.book_unit_types(update, context, p[1], int(p[2]), int(p[3]))
+    if head == "bookall" and len(p) == 3:
+        return await admin_h.book_apply_all_units(update, context, p[1], int(p[2]))
+    if head == "bookarenas" and len(p) == 2:
+        return await admin_h.book_unit_arenas_confirm(update, context, p[1])
+    if head == "bookarenas_yes" and len(p) == 2:
+        return await admin_h.book_unit_arenas_create(update, context, p[1])
     if head == "bookq" and len(p) == 5:
         return await admin_h.book_apply(update, context, p[1], int(p[2]), p[3], int(p[4]))
 

@@ -910,7 +910,7 @@ async def book_unit_types(update, context, book_id: str, unit: int, arena_id: in
     types = available_question_types(book_id, unit)
     await _edit(
         update,
-        f"📚 {book['title']} вЂ” Unit {unit}\n\nQaysi turdagi savollar qo'shilsin?",
+        f"📚 {book['title']} — Unit {unit}\n\nQaysi turdagi savollar qo'shilsin?",
         kb.book_qtype_keyboard(book_id, unit, arena_id, types),
     )
 
@@ -939,7 +939,7 @@ async def book_apply(update, context, book_id: str, unit: int, qtype: str, arena
     arena = await db.get_arena(arena_id)
     labels = {
         "vocab": "lug'at",
-        "definition": "definitionв†’word",
+        "definition": "definition→word",
         "gap": "gap-fill",
     }
     label = labels.get(qtype, qtype)
@@ -948,4 +948,79 @@ async def book_apply(update, context, book_id: str, unit: int, qtype: str, arena
         f"✅ {book['short']} Unit {unit} dan {added} ta {label} savol qo'shildi.\n\n"
         f"🏟 {arena['title']}\n📋 Jami savollar: {len(await db.list_questions(arena_id))}",
         kb.arena_detail_keyboard(arena),
+    )
+
+
+async def book_apply_all_units(update, context, book_id: str, arena_id: int):
+    """Kitobning barcha unitlaridagi barcha turdagi savollarni bitta arenaga qo'shadi."""
+    from ..books import build_unit_items_all_types, get_book
+
+    book = get_book(book_id)
+    arena = await db.get_arena(arena_id)
+    if not book or not arena:
+        await _edit(update, "❌ Kitob yoki arena topilmadi.", kb.back_button("arena_list"))
+        return
+
+    await _edit(update, f"⏳ {book['short']}: barcha unitlar qo'shilmoqda...")
+    total = 0
+    for u in book["units"]:
+        for qtype, items in build_unit_items_all_types(book_id, u["unit"]):
+            total += await db.add_questions_bulk(arena_id, items, qtype)
+
+    await _edit(
+        update,
+        f"✅ {book['short']}: {len(book['units'])} ta unitdan {total} ta yangi savol qo'shildi.\n\n"
+        f"🏟 {arena['title']}\n📋 Jami savollar: {len(await db.list_questions(arena_id))}",
+        kb.arena_detail_keyboard(arena),
+    )
+
+
+async def book_unit_arenas_confirm(update, context, book_id: str):
+    from ..books import get_book
+
+    book = get_book(book_id)
+    if not book:
+        await _edit(update, "❌ Kitob topilmadi.", kb.back_button("arena_manage"))
+        return
+    await _edit(
+        update,
+        f"📚 {book['title']}\n\n"
+        f"Har bir unit uchun alohida arena yaratiladi ({len(book['units'])} ta), "
+        "har biriga lug'at, definition va gap-fill savollari qo'shiladi.\n"
+        "Arena allaqachon bo'lsa, faqat yetishmagan savollar qo'shiladi.\n\nDavom etilsinmi?",
+        kb.book_arenas_confirm_keyboard(book_id),
+    )
+
+
+async def book_unit_arenas_create(update, context, book_id: str):
+    """Har bir unit uchun alohida arena (mavjud bo'lsa qayta ishlatiladi) va savollar."""
+    from ..books import build_unit_items_all_types, get_book, unit_arena_title
+
+    book = get_book(book_id)
+    if not book:
+        await _edit(update, "❌ Kitob topilmadi.", kb.back_button("arena_manage"))
+        return
+
+    await _edit(update, f"⏳ {book['short']}: arenalar yaratilmoqda...")
+    created = 0
+    added = 0
+    for u in book["units"]:
+        unit = u["unit"]
+        title = unit_arena_title(book, unit)
+        arena = await db.get_arena_by_title(title)
+        if not arena:
+            arena = await db.create_arena(
+                title,
+                f"{book['title']} — Unit {unit} so'zlari",
+                book.get("level", "A1"),
+            )
+            created += 1
+        for qtype, items in build_unit_items_all_types(book_id, unit):
+            added += await db.add_questions_bulk(arena["id"], items, qtype)
+
+    await _edit(
+        update,
+        f"✅ {book['short']}: {created} ta yangi arena yaratildi, {added} ta savol qo'shildi.\n"
+        f"Jami {len(book['units'])} ta unit arenasi English arena bo'limida ko'rinadi.",
+        kb.arena_manage_menu(),
     )

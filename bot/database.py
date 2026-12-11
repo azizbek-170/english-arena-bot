@@ -444,6 +444,10 @@ async def get_arena(arena_id: int):
     return await _fetchone("SELECT * FROM arenas WHERE id = %s", (arena_id,))
 
 
+async def get_arena_by_title(title: str):
+    return await _fetchone("SELECT * FROM arenas WHERE title = %s ORDER BY id LIMIT 1", (title,))
+
+
 async def create_arena(title: str, description: str, level: str):
     return await _execute(
         "INSERT INTO arenas (title, description, level) VALUES (%s, %s, %s) RETURNING *",
