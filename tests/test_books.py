@@ -19,7 +19,14 @@ from bot.books import (
 from bot.handlers import admin as admin_h
 
 
-BOOK_IDS = ["essential1", "essential2", "essential3", "essential4", "essential5"]
+BOOK_IDS = ["essential1", "essential2", "essential3", "essential4", "essential5", "essential6"]
+
+# Kitobning o'zida Essential 6, Unit 6 da 19 ta so'z bor.
+SHORT_UNITS = {("essential6", 6): 19}
+
+
+def _expected_words(book_id, unit):
+    return SHORT_UNITS.get((book_id, unit), 20)
 
 
 def _units(book_id):
@@ -31,7 +38,7 @@ def test_all_30_units_have_20_complete_words(book_id):
     units = _units(book_id)
     assert [u["unit"] for u in units] == list(range(1, 31))
     for u in units:
-        assert len(u["words"]) == 20, u["unit"]
+        assert len(u["words"]) == _expected_words(book_id, u["unit"]), u["unit"]
         for w in u["words"]:
             for key in ("word", "definition", "uz", "example"):
                 assert w[key].strip(), (u["unit"], w["word"], key)
@@ -40,7 +47,8 @@ def test_all_30_units_have_20_complete_words(book_id):
 @pytest.mark.parametrize("book_id", BOOK_IDS)
 def test_words_are_unique_across_book(book_id):
     words = [w["word"].lower() for u in _units(book_id) for w in u["words"]]
-    assert len(words) == len(set(words)) == 600
+    expected = sum(_expected_words(book_id, n) for n in range(1, 31))
+    assert len(words) == len(set(words)) == expected
 
 
 @pytest.mark.parametrize("book_id", BOOK_IDS)
@@ -58,7 +66,7 @@ def test_every_unit_builds_all_three_question_types(book_id):
         built = dict(build_unit_items_all_types(book_id, u["unit"]))
         assert set(built) == set(QTYPE_ORDER), u["unit"]
         for qtype, items in built.items():
-            assert len(items) == 20, (u["unit"], qtype)
+            assert len(items) == _expected_words(book_id, u["unit"]), (u["unit"], qtype)
             for item in items:
                 assert len(item["options"]) == 4
                 assert len(set(item["options"])) == 4
