@@ -56,6 +56,7 @@ def arena_manage_menu() -> InlineKeyboardMarkup:
         [
             [InlineKeyboardButton("➕ Arena qo'shish", callback_data="arena_add")],
             [InlineKeyboardButton("📋 Arenalar ro'yxati", callback_data="arena_list")],
+            [InlineKeyboardButton("📚 Essential 1: har unit alohida arena", callback_data="bookarenas:essential1")],
             [InlineKeyboardButton("⬅️ Orqaga", callback_data="adm_menu")],
         ]
     )
@@ -315,8 +316,18 @@ def book_units_keyboard(book_id: str, units, arena_id: int, page=0, per_page=10)
         if page < total_pages - 1:
             nav.append(InlineKeyboardButton("➡️", callback_data=cb("bookup", book_id, arena_id, page + 1)))
         rows.append(nav)
+    rows.append([InlineKeyboardButton("✅ Barcha unitlarni shu arenaga", callback_data=cb("bookall", book_id, arena_id))])
     rows.append([InlineKeyboardButton("⬅️ Kitoblar", callback_data=cb("booksrc", arena_id))])
     return InlineKeyboardMarkup(rows)
+
+
+def book_arenas_confirm_keyboard(book_id: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton("✅ Ha, arenalarni yarat", callback_data=cb("bookarenas_yes", book_id))],
+            [InlineKeyboardButton("❌ Bekor qilish", callback_data="arena_manage")],
+        ]
+    )
 
 
 def book_qtype_keyboard(book_id: str, unit: int, arena_id: int, available_types) -> InlineKeyboardMarkup:
