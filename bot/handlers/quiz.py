@@ -7,7 +7,7 @@ from telegram.ext import ContextTypes
 
 from .. import database as db
 from .. import keyboards as kb
-from ..config import LEVEL_POINTS, MEDAL_BRONZE, MEDAL_GOLD, MEDAL_SILVER
+from .. import scoring
 from ..utils import normalize_answer, safe_edit
 from ..vocabulary import get_idiom_info
 from .start import show_main
@@ -16,10 +16,7 @@ logger = logging.getLogger(__name__)
 
 
 def _question_points(quiz, q) -> int:
-    """Idiom savoli darajadan qat'i nazar 3 achko beradi."""
-    if q.get("question_type") == "idiom":
-        return 3
-    return quiz["base_points"]
+    return scoring.question_points(quiz["base_points"], q)
 
 
 def _idiom_detail(q) -> str:
@@ -52,7 +49,7 @@ def _shuffle_quiz_question(q, force_letter: str = None):
 
 async def show_english_arenas(update, context: ContextTypes.DEFAULT_TYPE):
     tg_id = update.effective_user.id
-    user = db.get_user_by_telegram(tg_id)
+    user = await db.get_user_by_telegram(tg_id)
     if not user or not user["registered"]:
         text = (
             "⛔ Arenaga kirish uchun ro'yxatdan o'tishingiz kerak.\n"
@@ -64,7 +61,7 @@ async def show_english_arenas(update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text(text)
         return
 
-    arenas = db.list_open_arenas()
+    arenas = await db.list_open_arenas()
     text = (
         "🎯 INGLIZ TILI ARENASI\n\n"
         "Darajangizga mos arenani tanlang.\n"
@@ -83,12 +80,12 @@ async def show_english_arenas(update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def start_quiz(update, context: ContextTypes.DEFAULT_TYPE, arena_id: int):
-    user = db.get_user_by_telegram(update.effective_user.id)
+    user = await db.get_user_by_telegram(update.effective_user.id)
     if not user or not user["registered"]:
         await show_english_arenas(update, context)
         return
 
-    arena = db.get_arena(arena_id)
+    arena = await db.get_arena(arena_id)
     if not arena or not arena["is_open"]:
         await safe_edit(
             update.callback_query,
@@ -101,7 +98,7 @@ async def start_quiz(update, context: ContextTypes.DEFAULT_TYPE, arena_id: int):
     offset = random.randrange(4)
     questions = [
         _shuffle_quiz_question(q, "abcd"[(i + offset) % 4])
-        for i, q in enumerate(db.list_questions(arena_id))
+        for i, q in enumerate(await db.list_questions(arena_id))
     ]
     if not questions:
         await safe_edit(
@@ -112,11 +109,8 @@ async def start_quiz(update, context: ContextTypes.DEFAULT_TYPE, arena_id: int):
         return
 
     level = arena["level"]
-    base_points = LEVEL_POINTS.get(level, 1)
-    max_score = sum(
-        (3 if q.get("question_type") == "idiom" else base_points) * 2
-        for q in questions
-    )
+    base_points = scoring.level_points(level)
+    max_score = scoring.max_score(questions, base_points)
     context.user_data["quiz"] = {
         "arena_id": arena_id,
         "arena_title": arena["title"],
@@ -131,7 +125,7 @@ async def start_quiz(update, context: ContextTypes.DEFAULT_TYPE, arena_id: int):
         "max_score": max_score,
         "user_id": user["id"],
     }
-    db.save_quiz_state(update.effective_user.id, context.user_data["quiz"])
+    await db.save_quiz_state(update.effective_user.id, context.user_data["quiz"])
     logger.info(
         "TEST BOSHLANDI: user=%s arena=%s savollar=%s",
         user["id"], arena["title"], len(questions),
@@ -176,24 +170,13 @@ async def send_question(context: ContextTypes.DEFAULT_TYPE, chat_id: int):
     )
 
 
-def _apply_penalty(quiz) -> str:
-    """Ketma-ket xatolar uchun achko yechib olish."""
-    penalty = ""
-    streak = quiz["streak"]
-    if streak == 3:
-        quiz["score"] = max(0, quiz["score"] - 1)
-        penalty = "\n⚠️ Ketma-ket 3 xato: -1 achko"
-    elif streak >= 5:
-        quiz["score"] = max(0, quiz["score"] - 2)
-        penalty = "\n⚠️ Ketma-ket 5 xato: -2 achko"
-        quiz["streak"] = 0
-    return penalty
+_apply_penalty = scoring.apply_penalty
 
 
 async def answer_mcq(update, context: ContextTypes.DEFAULT_TYPE, arena_id, question_id, letter):
     quiz = context.user_data.get("quiz")
     if not quiz or quiz.get("stage") != "mcq":
-        restored = db.load_quiz_state(update.effective_user.id)
+        restored = await db.load_quiz_state(update.effective_user.id)
         if restored and restored.get("stage") == "mcq":
             rq = restored.get("questions", [])
             ri = restored.get("index", 0)
@@ -212,7 +195,7 @@ async def answer_mcq(update, context: ContextTypes.DEFAULT_TYPE, arena_id, quest
     points = _question_points(quiz, q)
     is_correct = letter == correct
     try:
-        db.record_question_attempt(q["id"], is_correct)
+        await db.record_question_attempt(q["id"], is_correct)
     except Exception:
         logger.warning("Savol statistikasi saqlanmadi: qid=%s", q.get("id"))
     if is_correct:
@@ -239,14 +222,14 @@ async def answer_mcq(update, context: ContextTypes.DEFAULT_TYPE, arena_id, quest
         typing_hint = f"2-qism: «{q['uz_word']}» so'zining inglizchasini o'zingiz yozing:"
     logger.info("1-QISM javobi: %s, jami ball=%s, ketma-ket xato=%s", letter, quiz["score"], quiz["streak"])
     quiz["stage"] = "typing"
-    db.save_quiz_state(update.effective_user.id, quiz)
+    await db.save_quiz_state(update.effective_user.id, quiz)
     await safe_edit(update.callback_query, feedback + "\n\n" + typing_hint)
 
 
 async def handle_typing(update, context: ContextTypes.DEFAULT_TYPE):
     quiz = context.user_data.get("quiz")
     if not quiz or quiz.get("stage") != "typing":
-        restored = db.load_quiz_state(update.effective_user.id)
+        restored = await db.load_quiz_state(update.effective_user.id)
         if restored and restored.get("stage") == "typing":
             context.user_data["quiz"] = restored
             quiz = restored
@@ -264,7 +247,7 @@ async def handle_typing(update, context: ContextTypes.DEFAULT_TYPE):
 
     is_correct = typed == correct_answer
     try:
-        db.record_question_attempt(q["id"], is_correct)
+        await db.record_question_attempt(q["id"], is_correct)
     except Exception:
         logger.warning("Savol statistikasi saqlanmadi: qid=%s", q.get("id"))
     if is_correct:
@@ -285,7 +268,7 @@ async def handle_typing(update, context: ContextTypes.DEFAULT_TYPE):
 
     if quiz["index"] < len(quiz["questions"]):
         quiz["stage"] = "mcq"
-        db.save_quiz_state(update.effective_user.id, quiz)
+        await db.save_quiz_state(update.effective_user.id, quiz)
         await send_question(context, update.effective_chat.id)
     else:
         await finish_quiz(update, context)
@@ -295,20 +278,12 @@ async def finish_quiz(update, context: ContextTypes.DEFAULT_TYPE):
     quiz = context.user_data.get("quiz") or {}
     score = quiz.get("score", 0)
     max_score = quiz.get("max_score", 1) or 1
-    percentage = round(score / max_score * 100, 2)
-
-    if percentage >= MEDAL_GOLD:
-        medal = "🥇 OLTIN MEDAL"
-    elif percentage >= MEDAL_SILVER:
-        medal = "🥈 KUMUSH MEDAL"
-    elif percentage >= MEDAL_BRONZE:
-        medal = "🥉 BRONZA MEDAL"
-    else:
-        medal = "🎖 Medal yo'q"
+    percentage = scoring.percentage(score, max_score)
+    medal = scoring.medal_for(percentage)
 
     # Natijani saqlash xatosi xabarni yuborishga to'sqinlik qilmasligi kerak
     try:
-        db.save_result(
+        await db.save_result(
             quiz.get("user_id"),
             quiz.get("arena_id"),
             score,
@@ -323,7 +298,7 @@ async def finish_quiz(update, context: ContextTypes.DEFAULT_TYPE):
 
     context.user_data["quiz"] = None
     context.user_data["flow"] = None
-    db.clear_quiz_state(update.effective_user.id)
+    await db.clear_quiz_state(update.effective_user.id)
 
     text = (
         "🏆 TEST YAKUNLANDI\n\n"
@@ -350,7 +325,7 @@ async def cancel_arena(update, context: ContextTypes.DEFAULT_TYPE):
         return
     context.user_data["quiz"] = None
     context.user_data["flow"] = None
-    db.clear_quiz_state(update.effective_user.id)
+    await db.clear_quiz_state(update.effective_user.id)
     if update.message:
         await update.message.reply_text(
             "❌ Arenadan chiqdingiz.", reply_markup=kb.back_button("eng_arenas")
@@ -372,13 +347,13 @@ def _format_percent(value):
 
 
 async def show_my_results(update, context: ContextTypes.DEFAULT_TYPE):
-    user = db.get_user_by_telegram(update.effective_user.id)
+    user = await db.get_user_by_telegram(update.effective_user.id)
     if not user:
         await safe_edit(update.callback_query, "❌ Avval /start bosing.", kb.back_button("eng_arenas"))
         return
 
-    stats = db.get_user_stats(user["id"]) or {}
-    results = db.list_user_results(user["id"], limit=10)
+    stats = await db.get_user_stats(user["id"]) or {}
+    results = await db.list_user_results(user["id"], limit=10)
     if not results:
         text = "📊 Natijalarim\n\nHali natija yo'q. Arenada test topshiring."
     else:
@@ -402,7 +377,7 @@ async def show_my_results(update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def show_leaderboard(update, context: ContextTypes.DEFAULT_TYPE):
-    rows = db.get_leaderboard(limit=10)
+    rows = await db.get_leaderboard(limit=10)
     if not rows:
         text = "🏆 Reyting\n\nHali natijalar yo'q."
     else:

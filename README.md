@@ -200,6 +200,8 @@ telegram_quiz_bot/
     ├── vocabulary.py       # lug'at (60 so'z) + gap-fill (60 gap) + idiom savollari
     ├── idioms_data.py      # 259 ta IELTS idiom: definition + o'zbekcha tarjima + daraja
     ├── utils.py
+    ├── scoring.py          # Ball, jarima, medal hisoblash (sof funksiyalar)
+    ├── security.py         # Admin oq ro'yxati, login urinishlarini cheklash
     ��� books/              # Kitob manbalari (Essential 1 va boshqalar)
     �?   ��� __init__.py     # kitob registri + savol generatsiyasi
     �?   ��� essential1.py   # 4000 Essential English Words 1 (30 unit)
@@ -208,3 +210,23 @@ telegram_quiz_bot/
         ├── admin.py        # Admin panel oqimlari
         └── quiz.py         # Test, ball, medal
 ```
+
+## 6. Testlar
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+Ma'lumotlar bazasi testlari uchun bo'sh test bazasini ko'rsating (aks holda ular o'tkazib yuboriladi):
+
+```bash
+TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/quiz_test pytest
+```
+
+GitHub Actions har bir PR va `main` ga push'da testlarni Postgres bilan avtomatik ishga tushiradi (`.github/workflows/tests.yml`).
+
+## 7. Xavfsizlik eslatmalari
+
+- Admin tekshiruvi markazlashgan: `bot/security.py` dagi `PUBLIC_CALLBACKS` ro'yxatida bo'lmagan har qanday tugma faqat admin uchun. Yangi oddiy foydalanuvchi tugmasi qo'shsangiz, uni shu ro'yxatga qo'shing.
+- `/login` da 15 daqiqa ichida 5 ta xato urinishdan keyin foydalanuvchi 15 daqiqaga bloklanadi. Parol yozilgan xabar chatdan avtomatik o'chiriladi.

@@ -1,6 +1,6 @@
 """Kichik yordamchi funksiyalar."""
 
-from telegram.error import BadRequest
+from telegram.error import BadRequest, TelegramError
 
 
 async def safe_edit(query, text: str, reply_markup=None):
@@ -22,3 +22,12 @@ def normalize_answer(text: str) -> str:
     cleaned = (text or "").strip().lower().replace("’", "'").replace("‘", "'")
     cleaned = " ".join(cleaned.split())
     return cleaned.rstrip(".!?,;:")
+
+
+async def delete_message_quietly(message) -> bool:
+    """Xabarni o'chiradi (masalan, parol). Huquq yetmasa yoki eskirgan bo'lsa jim o'tadi."""
+    try:
+        await message.delete()
+        return True
+    except TelegramError:
+        return False

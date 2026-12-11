@@ -58,7 +58,7 @@ def _fmt_percent(value):
 async def admin_stats(update, context):
     if not _admin(update):
         return
-    stats = db.get_admin_stats()
+    stats = await db.get_admin_stats()
     lines = [
         "📊 BOT STATISTIKASI\n",
         f"👥 Userlar: {stats.get('users_count', 0)} (ro'yxatdan o'tgan: {stats.get('registered_count', 0)})",
@@ -88,7 +88,7 @@ async def admin_stats(update, context):
 async def admin_export_results(update, context):
     if not _admin(update):
         return
-    rows = db.list_all_results()
+    rows = await db.list_all_results()
     if not rows:
         await _edit(update, "❌ Hali natijalar yo'q.", kb.admin_menu())
         return
@@ -134,7 +134,7 @@ async def arena_desc_text(update, context):
 
 async def arena_level_callback(update, context, level: str):
     data = context.user_data.get("new_arena", {})
-    arena = db.create_arena(data.get("title", "Arena"), data.get("description", ""), level)
+    arena = await db.create_arena(data.get("title", "Arena"), data.get("description", ""), level)
     context.user_data["flow"] = None
     context.user_data.pop("new_arena", None)
     await _edit(
@@ -148,17 +148,17 @@ async def arena_level_callback(update, context, level: str):
 # Arenalar ro'yxati va detail
 # =========================================================================== #
 async def arenas_list(update, context):
-    arenas = db.list_arenas()
+    arenas = await db.list_arenas()
     text = "📋 ARENALAR RO'YXATI\n\n" if arenas else "📋 Hali arena yo'q."
     await _edit(update, text + "Arenani tanlang:", kb.arenas_list_keyboard(arenas))
 
 
 async def arena_detail(update, context, arena_id: int):
-    arena = db.get_arena(arena_id)
+    arena = await db.get_arena(arena_id)
     if not arena:
         await _edit(update, "❌ Arena topilmadi.", kb.back_button("arena_list"))
         return
-    count = len(db.list_questions(arena_id))
+    count = len(await db.list_questions(arena_id))
     status = "🟢 OCHIQ" if arena["is_open"] else "🔴 YOPIQ"
     text = (
         f"🏟 {arena['title']}\n"
@@ -177,7 +177,7 @@ def db_level_points(level: str) -> int:
 
 
 async def arena_toggle(update, context, arena_id: int):
-    db.toggle_arena(arena_id)
+    await db.toggle_arena(arena_id)
     await arena_detail(update, context, arena_id)
 
 
@@ -192,7 +192,7 @@ async def arena_delete_confirm(update, context, arena_id: int):
 
 
 async def arena_delete(update, context, arena_id: int):
-    db.delete_arena(arena_id)
+    await db.delete_arena(arena_id)
     await arenas_list(update, context)
 
 
@@ -282,7 +282,7 @@ async def question_correct_callback(update, context, letter: str):
     if not arena_id:
         await _edit(update, "❌ Savol qo'shish jarayoni tugagan.", kb.back_button("arena_list"))
         return
-    db.add_question(
+    await db.add_question(
         arena_id,
         data.get("uz", ""),
         data.get("en", ""),
@@ -299,7 +299,7 @@ async def question_correct_callback(update, context, letter: str):
 
 
 async def questions_list(update, context, arena_id: int, delete_mode=False, page=0):
-    questions = db.list_questions(arena_id)
+    questions = await db.list_questions(arena_id)
     if not questions:
         await _edit(
             update,
@@ -313,7 +313,7 @@ async def questions_list(update, context, arena_id: int, delete_mode=False, page
     start = page * per_page
     chunk = questions[start:start + per_page]
     title = "🗑 SAVOL O'CHIRISH" if delete_mode else "📋 SAVOLLAR RO'YXATI"
-    arena = db.get_arena(arena_id)
+    arena = await db.get_arena(arena_id)
     arena_title = arena["title"] if arena else "Arena"
     text = (
         f"{title}\n"
@@ -345,7 +345,7 @@ async def q_search_text(update, context):
     if not arena_id or not query:
         await update.message.reply_text("❌ Qidiruv so'zini kiriting.")
         return
-    results = db.search_questions(arena_id, query, limit=20)
+    results = await db.search_questions(arena_id, query, limit=20)
     context.user_data["flow"] = None
     context.user_data.pop("search_arena_id", None)
     if not results:
@@ -362,7 +362,7 @@ async def q_search_text(update, context):
 
 
 async def question_info(update, context, question_id: int, arena_id: int):
-    q = db.get_question(question_id)
+    q = await db.get_question(question_id)
     if not q:
         await _edit(update, "❌ Savol topilmadi.", kb.back_button(f"arena:{arena_id}"))
         return
@@ -394,7 +394,7 @@ async def question_info(update, context, question_id: int, arena_id: int):
 
 
 async def question_delete(update, context, question_id: int, arena_id: int):
-    db.delete_question(question_id)
+    await db.delete_question(question_id)
     await questions_list(update, context, arena_id, delete_mode=True)
 
 
@@ -413,7 +413,7 @@ _EDIT_FIELD_MAP = {
 
 
 async def question_edit_menu(update, context, question_id: int, arena_id: int):
-    q = db.get_question(question_id)
+    q = await db.get_question(question_id)
     if not q:
         await _edit(update, "❌ Savol topilmadi.", kb.back_button(f"qlist:{arena_id}"))
         return
@@ -425,7 +425,7 @@ async def question_edit_menu(update, context, question_id: int, arena_id: int):
 
 
 async def question_edit_field_start(update, context, question_id: int, arena_id: int, field: str):
-    q = db.get_question(question_id)
+    q = await db.get_question(question_id)
     if not q:
         await _edit(update, "❌ Savol topilmadi.", kb.back_button(f"qlist:{arena_id}"))
         return
@@ -476,12 +476,12 @@ async def qe_text(update, context):
     if not value or not db_field:
         await update.message.reply_text("❌ Qiymat bo'sh bo'lmasin.")
         return
-    db.update_question(qid, **{db_field: value})
+    await db.update_question(qid, **{db_field: value})
     context.user_data["flow"] = None
     context.user_data.pop("edit_q", None)
     await update.message.reply_text("✅ Saqlandi.")
     # show updated question info
-    q = db.get_question(qid)
+    q = await db.get_question(qid)
     if not q:
         await update.message.reply_text("❌ Savol topilmadi.")
         return
@@ -505,15 +505,15 @@ async def qe_text(update, context):
 
 
 async def question_edit_correct(update, context, question_id: int, arena_id: int, letter: str):
-    db.update_question(question_id, correct=letter)
+    await db.update_question(question_id, correct=letter)
     await question_info(update, context, question_id, arena_id)
 
 
 async def questions_export(update, context, arena_id: int):
     if not _admin(update):
         return
-    arena = db.get_arena(arena_id)
-    questions = db.list_questions(arena_id)
+    arena = await db.get_arena(arena_id)
+    questions = await db.list_questions(arena_id)
     if not questions:
         await _edit(update, "❌ Bu arenada eksport qilish uchun savol yo'q.", kb.back_button(f"arena:{arena_id}"))
         return
@@ -587,17 +587,17 @@ async def question_import_document(update, context):
             continue
         if qtype not in {"vocab", "gap", "idiom", "definition"}:
             qtype = "vocab"
-        db.add_question(arena_id, uz, en, *opts, correct, qtype)
+        await db.add_question(arena_id, uz, en, *opts, correct, qtype)
         added += 1
 
     context.user_data["flow"] = None
     context.user_data.pop("import_arena_id", None)
-    arena = db.get_arena(arena_id) if arena_id else None
+    arena = await db.get_arena(arena_id) if arena_id else None
     msg = f"✅ Import tugadi. Qo'shildi: {added} ta"
     if skipped:
         msg += f", o'tkazildi: {skipped} ta"
     if arena:
-        msg += f"\n\n🏟 {arena['title']}\n❓ Jami savollar: {len(db.list_questions(arena_id))}"
+        msg += f"\n\n🏟 {arena['title']}\n❓ Jami savollar: {len(await db.list_questions(arena_id))}"
         await update.message.reply_text(msg, reply_markup=kb.arena_detail_keyboard(arena))
     else:
         await update.message.reply_text(msg)
@@ -640,16 +640,16 @@ async def ai_vocab_apply(update, context, arena_id: int, level: str, qtype: str 
     from ..vocabulary import get_vocabulary
 
     items = get_vocabulary(level, qtype)
-    added = db.add_questions_bulk(arena_id, items, qtype)
+    added = await db.add_questions_bulk(arena_id, items, qtype)
     context.user_data["flow"] = None
     context.user_data.pop("new_q", None)
-    arena = db.get_arena(arena_id)
+    arena = await db.get_arena(arena_id)
     _, _, label = AI_LABELS.get(qtype, AI_LABELS["vocab"])
     extra = "\n💬 To'g'ri idiom javobi har bosqichda 3 achko beradi." if qtype == "idiom" else ""
     await _edit(
         update,
         f"✅ {level} darajasi uchun {added} ta {label} savoli qo'shildi.{extra}\n\n"
-        f"🏟 {arena['title']}\n❓ Jami savollar: {len(db.list_questions(arena_id))}",
+        f"🏟 {arena['title']}\n❓ Jami savollar: {len(await db.list_questions(arena_id))}",
         kb.arena_detail_keyboard(arena),
     )
 
@@ -658,7 +658,7 @@ async def ai_vocab_apply(update, context, arena_id: int, level: str, qtype: str 
 # Userlar boshqaruvi
 # =========================================================================== #
 async def users_list(update, context, page=0):
-    users = db.list_users()
+    users = await db.list_users()
     if not users:
         await _edit(update, "👥 Hali user yo'q.", kb.users_list_keyboard([]))
         return
@@ -685,7 +685,7 @@ async def u_name_text(update, context):
 
 async def u_login_text(update, context):
     login = update.message.text.strip()
-    if db.get_user_by_login(login):
+    if await db.get_user_by_login(login):
         await update.message.reply_text("❌ Bunday login bor. Boshqa login kiriting:")
         return
     context.user_data["new_user"]["login"] = login
@@ -696,7 +696,7 @@ async def u_login_text(update, context):
 async def u_password_text(update, context):
     data = context.user_data.get("new_user", {})
     password = update.message.text.strip()
-    user = db.create_user(data.get("name", ""), data.get("login", ""), password)
+    user = await db.create_user(data.get("name", ""), data.get("login", ""), password)
     context.user_data["flow"] = None
     context.user_data.pop("new_user", None)
     await update.message.reply_text(
@@ -709,7 +709,7 @@ async def u_password_text(update, context):
 
 async def users_list_from_message(update, context):
     # Yangi user yaratilgandan keyin ro'yxatni yangi xabar bilan ko'rsatish
-    users = db.list_users()
+    users = await db.list_users()
     await update.message.reply_text(
         "👥 USERLAR RO'YXATI\n\nUser yoki amalni tanlang:",
         reply_markup=kb.users_list_keyboard(users),
@@ -717,7 +717,7 @@ async def users_list_from_message(update, context):
 
 
 async def user_detail(update, context, user_id: int):
-    user = db.get_user_by_id(user_id)
+    user = await db.get_user_by_id(user_id)
     if not user:
         await _edit(update, "❌ User topilmadi.", kb.back_button("user_list"))
         return
@@ -735,12 +735,12 @@ async def user_detail(update, context, user_id: int):
 async def user_results(update, context, user_id: int):
     if not _admin(update):
         return
-    user = db.get_user_by_id(user_id)
+    user = await db.get_user_by_id(user_id)
     if not user:
         await _edit(update, "❌ User topilmadi.", kb.back_button("user_list"))
         return
-    stats = db.get_user_stats(user_id) or {}
-    rows = db.list_user_results(user_id, limit=10)
+    stats = await db.get_user_stats(user_id) or {}
+    rows = await db.list_user_results(user_id, limit=10)
     lines = [
         f"📊 {user['name']} вЂ” natijalar\n",
         f"Urinishlar: {stats.get('attempts', 0)}",
@@ -764,11 +764,11 @@ async def user_results(update, context, user_id: int):
 async def user_results_export(update, context, user_id: int):
     if not _admin(update):
         return
-    user = db.get_user_by_id(user_id)
+    user = await db.get_user_by_id(user_id)
     if not user:
         await _edit(update, "❌ User topilmadi.", kb.back_button("user_list"))
         return
-    rows = db.list_user_results(user_id, limit=5000)
+    rows = await db.list_user_results(user_id, limit=5000)
     if not rows:
         await _edit(update, "❌ Bu userda natijalar yo'q.", kb.back_button(f"udetail:{user_id}"))
         return
@@ -805,24 +805,24 @@ async def user_edit_start(update, context, user_id: int, field: str):
 
 async def edit_name_text(update, context):
     uid = context.user_data.get("edit_user_id")
-    db.update_user(uid, name=update.message.text.strip())
+    await db.update_user(uid, name=update.message.text.strip())
     await _finish_edit(update, context, uid, "Ism o'zgartirildi")
 
 
 async def edit_login_text(update, context):
     uid = context.user_data.get("edit_user_id")
     login = update.message.text.strip()
-    existing = db.get_user_by_login(login)
+    existing = await db.get_user_by_login(login)
     if existing and existing["id"] != uid:
         await update.message.reply_text("❌ Bunday login bor. Boshqa login kiriting:")
         return
-    db.update_user(uid, login=login)
+    await db.update_user(uid, login=login)
     await _finish_edit(update, context, uid, "Login o'zgartirildi")
 
 
 async def edit_pass_text(update, context):
     uid = context.user_data.get("edit_user_id")
-    db.update_user(uid, password=update.message.text.strip())
+    await db.update_user(uid, password=update.message.text.strip())
     await _finish_edit(update, context, uid, "Parol o'zgartirildi")
 
 
@@ -830,7 +830,7 @@ async def _finish_edit(update, context, user_id, message):
     context.user_data["flow"] = None
     context.user_data.pop("edit_user_id", None)
     await update.message.reply_text(f"✅ {message}.")
-    user = db.get_user_by_id(user_id)
+    user = await db.get_user_by_id(user_id)
     status = "ro'yxatdan o'tgan" if user["registered"] else "kutilmoqda"
     await update.message.reply_text(
         f"👤 {user['name']}\n🔑 Login: {user['login']}\n📊 Holat: {status}",
@@ -841,7 +841,7 @@ async def _finish_edit(update, context, user_id, message):
 async def user_delete_confirm(update, context, user_id: int):
     from ..keyboards import confirm_keyboard
 
-    user = db.get_user_by_id(user_id)
+    user = await db.get_user_by_id(user_id)
     await _edit(
         update,
         f"❗ {user['name']} ni o'chirishni tasdiqlaysizmi?",
@@ -850,7 +850,7 @@ async def user_delete_confirm(update, context, user_id: int):
 
 
 async def user_delete(update, context, user_id: int):
-    db.delete_user(user_id)
+    await db.delete_user(user_id)
     await users_list(update, context)
 
 
@@ -935,8 +935,8 @@ async def book_apply(update, context, book_id: str, unit: int, qtype: str, arena
         )
         return
 
-    added = db.add_questions_bulk(arena_id, items, qtype)
-    arena = db.get_arena(arena_id)
+    added = await db.add_questions_bulk(arena_id, items, qtype)
+    arena = await db.get_arena(arena_id)
     labels = {
         "vocab": "lug'at",
         "definition": "definitionв†’word",
@@ -946,6 +946,6 @@ async def book_apply(update, context, book_id: str, unit: int, qtype: str, arena
     await _edit(
         update,
         f"✅ {book['short']} Unit {unit} dan {added} ta {label} savol qo'shildi.\n\n"
-        f"🏟 {arena['title']}\n📋 Jami savollar: {len(db.list_questions(arena_id))}",
+        f"🏟 {arena['title']}\n📋 Jami savollar: {len(await db.list_questions(arena_id))}",
         kb.arena_detail_keyboard(arena),
     )
