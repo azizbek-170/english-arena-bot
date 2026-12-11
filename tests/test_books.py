@@ -19,7 +19,7 @@ from bot.books import (
 from bot.handlers import admin as admin_h
 
 
-BOOK_IDS = ["essential1", "essential2"]
+BOOK_IDS = ["essential1", "essential2", "essential3"]
 
 
 def _units(book_id):
@@ -70,7 +70,7 @@ def test_gap_prompts_hide_the_answer(book_id):
     for u in _units(book_id):
         for item in build_question_items(book_id, u["unit"], "gap"):
             assert "___" in item["uz"]
-            assert not re.search(rf"\b{re.escape(item['en'])}\b", item["uz"], re.IGNORECASE)
+            assert not re.search(re.escape(item["en"]), item["uz"], re.IGNORECASE)
 
 
 @pytest.mark.parametrize("book_id", BOOK_IDS)
