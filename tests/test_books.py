@@ -1,6 +1,8 @@
-"""Essential 1 kitob ma'lumotlari va undan savol yasash."""
+"""Essential kitoblari ma'lumotlari va undan savol yasash."""
 
 import re
+
+import pytest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -17,12 +19,16 @@ from bot.books import (
 from bot.handlers import admin as admin_h
 
 
-def _units():
-    return get_book("essential1")["units"]
+BOOK_IDS = ["essential1", "essential2"]
 
 
-def test_all_30_units_have_20_complete_words():
-    units = _units()
+def _units(book_id):
+    return get_book(book_id)["units"]
+
+
+@pytest.mark.parametrize("book_id", BOOK_IDS)
+def test_all_30_units_have_20_complete_words(book_id):
+    units = _units(book_id)
     assert [u["unit"] for u in units] == list(range(1, 31))
     for u in units:
         assert len(u["words"]) == 20, u["unit"]
@@ -31,22 +37,25 @@ def test_all_30_units_have_20_complete_words():
                 assert w[key].strip(), (u["unit"], w["word"], key)
 
 
-def test_words_are_unique_across_book():
-    words = [w["word"].lower() for u in _units() for w in u["words"]]
+@pytest.mark.parametrize("book_id", BOOK_IDS)
+def test_words_are_unique_across_book(book_id):
+    words = [w["word"].lower() for u in _units(book_id) for w in u["words"]]
     assert len(words) == len(set(words)) == 600
 
 
-def test_example_contains_word_and_definition_does_not_leak_it():
-    for u in _units():
+@pytest.mark.parametrize("book_id", BOOK_IDS)
+def test_example_contains_word_and_definition_does_not_leak_it(book_id):
+    for u in _units(book_id):
         for w in u["words"]:
             word = w["word"]
-            assert re.search(rf"\b{re.escape(word)}\b", w["example"], re.IGNORECASE), word
+            assert len(re.findall(rf"\b{re.escape(word)}\b", w["example"], re.IGNORECASE)) == 1, word
             assert not re.search(rf"\b{re.escape(word)}\b", w["definition"], re.IGNORECASE), word
 
 
-def test_every_unit_builds_all_three_question_types():
-    for u in _units():
-        built = dict(build_unit_items_all_types("essential1", u["unit"]))
+@pytest.mark.parametrize("book_id", BOOK_IDS)
+def test_every_unit_builds_all_three_question_types(book_id):
+    for u in _units(book_id):
+        built = dict(build_unit_items_all_types(book_id, u["unit"]))
         assert set(built) == set(QTYPE_ORDER), u["unit"]
         for qtype, items in built.items():
             assert len(items) == 20, (u["unit"], qtype)
@@ -56,20 +65,22 @@ def test_every_unit_builds_all_three_question_types():
                 assert item["en"] in item["options"]
 
 
-def test_gap_prompts_hide_the_answer():
-    for u in _units():
-        for item in build_question_items("essential1", u["unit"], "gap"):
+@pytest.mark.parametrize("book_id", BOOK_IDS)
+def test_gap_prompts_hide_the_answer(book_id):
+    for u in _units(book_id):
+        for item in build_question_items(book_id, u["unit"], "gap"):
             assert "___" in item["uz"]
             assert not re.search(rf"\b{re.escape(item['en'])}\b", item["uz"], re.IGNORECASE)
 
 
-def test_prompts_unique_per_type_across_book():
+@pytest.mark.parametrize("book_id", BOOK_IDS)
+def test_prompts_unique_per_type_across_book(book_id):
     """add_questions_bulk takrorni prompt bo'yicha tashlaydi: bitta arenada hech biri yo'qolmasin."""
     for qtype in QTYPE_ORDER:
         prompts = [
             item["uz"]
-            for u in _units()
-            for item in build_question_items("essential1", u["unit"], qtype)
+            for u in _units(book_id)
+            for item in build_question_items(book_id, u["unit"], qtype)
         ]
         assert len(prompts) == len(set(prompts)), qtype
 
@@ -112,6 +123,8 @@ def test_essential_button_reachable_from_admin_menu_and_arena_list():
     def datas(markup):
         return [b.callback_data for row in markup.inline_keyboard for b in row]
 
-    assert "bookarenas:essential1" in datas(kb.admin_menu())
-    assert "bookarenas:essential1" in datas(kb.arenas_list_keyboard([]))
-    assert "bookarenas:essential1" in datas(kb.arena_manage_menu())
+    for book_id in BOOK_IDS:
+        data = f"bookarenas:{book_id}"
+        assert data in datas(kb.admin_menu())
+        assert data in datas(kb.arenas_list_keyboard([]))
+        assert data in datas(kb.arena_manage_menu())

@@ -6,6 +6,7 @@ import random
 import re
 
 from .essential1 import ESSENTIAL_1_UNITS
+from .essential2 import ESSENTIAL_2_UNITS
 
 BOOKS = {
     "essential1": {
@@ -14,6 +15,13 @@ BOOKS = {
         "short": "Essential 1",
         "level": "A1",
         "units": ESSENTIAL_1_UNITS,
+    },
+    "essential2": {
+        "id": "essential2",
+        "title": "4000 Essential English Words 2",
+        "short": "Essential 2",
+        "level": "A2",
+        "units": ESSENTIAL_2_UNITS,
     },
 }
 
