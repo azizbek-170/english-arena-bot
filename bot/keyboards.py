@@ -43,6 +43,7 @@ def admin_menu() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
             [InlineKeyboardButton("🏟 English arena boshqaruvi", callback_data="adm_arenas")],
+            [InlineKeyboardButton("📚 Essential 1 unitlarini qo'shish", callback_data="bookarenas:essential1")],
             [InlineKeyboardButton("👥 Userlar boshqaruvi", callback_data="adm_users")],
             [InlineKeyboardButton("📊 Statistika", callback_data="adm_stats")],
             [InlineKeyboardButton("📥 Natijalar CSV", callback_data="adm_export_results")],
@@ -84,6 +85,7 @@ def arenas_list_keyboard(arenas, back="arena_manage") -> InlineKeyboardMarkup:
                 )
             ]
         )
+    rows.append([InlineKeyboardButton("📚 Essential 1 unitlarini qo'shish", callback_data="bookarenas:essential1")])
     rows.append([InlineKeyboardButton("⬅️ Orqaga", callback_data=back)])
     return InlineKeyboardMarkup(rows)
 

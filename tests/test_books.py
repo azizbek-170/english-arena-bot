@@ -104,3 +104,14 @@ async def test_unit_arenas_created_once_and_reused(monkeypatch):
 
     assert len(created) == 29  # Unit 1 arenasi allaqachon bor edi
     assert add_bulk.await_count == 30 * 3
+
+
+def test_essential_button_reachable_from_admin_menu_and_arena_list():
+    from bot import keyboards as kb
+
+    def datas(markup):
+        return [b.callback_data for row in markup.inline_keyboard for b in row]
+
+    assert "bookarenas:essential1" in datas(kb.admin_menu())
+    assert "bookarenas:essential1" in datas(kb.arenas_list_keyboard([]))
+    assert "bookarenas:essential1" in datas(kb.arena_manage_menu())
