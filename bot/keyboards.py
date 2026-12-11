@@ -39,11 +39,21 @@ def back_button(data: str = "back_main") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Orqaga", callback_data=data)]])
 
 
+def book_arena_buttons():
+    """Har bir kitob uchun "unitlarini qo'shish" tugmasi (alohida qatorlarda)."""
+    from .books import list_books
+
+    return [
+        [InlineKeyboardButton(f"📚 {b['short']} unitlarini qo'shish", callback_data=cb("bookarenas", b["id"]))]
+        for b in list_books()
+    ]
+
+
 def admin_menu() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
             [InlineKeyboardButton("🏟 English arena boshqaruvi", callback_data="adm_arenas")],
-            [InlineKeyboardButton("📚 Essential 1 unitlarini qo'shish", callback_data="bookarenas:essential1")],
+            *book_arena_buttons(),
             [InlineKeyboardButton("👥 Userlar boshqaruvi", callback_data="adm_users")],
             [InlineKeyboardButton("📊 Statistika", callback_data="adm_stats")],
             [InlineKeyboardButton("📥 Natijalar CSV", callback_data="adm_export_results")],
@@ -57,7 +67,7 @@ def arena_manage_menu() -> InlineKeyboardMarkup:
         [
             [InlineKeyboardButton("➕ Arena qo'shish", callback_data="arena_add")],
             [InlineKeyboardButton("📋 Arenalar ro'yxati", callback_data="arena_list")],
-            [InlineKeyboardButton("📚 Essential 1: har unit alohida arena", callback_data="bookarenas:essential1")],
+            *book_arena_buttons(),
             [InlineKeyboardButton("⬅️ Orqaga", callback_data="adm_menu")],
         ]
     )
@@ -85,7 +95,7 @@ def arenas_list_keyboard(arenas, back="arena_manage") -> InlineKeyboardMarkup:
                 )
             ]
         )
-    rows.append([InlineKeyboardButton("📚 Essential 1 unitlarini qo'shish", callback_data="bookarenas:essential1")])
+    rows.extend(book_arena_buttons())
     rows.append([InlineKeyboardButton("⬅️ Orqaga", callback_data=back)])
     return InlineKeyboardMarkup(rows)
 
