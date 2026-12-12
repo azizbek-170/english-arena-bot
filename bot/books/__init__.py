@@ -8,6 +8,9 @@ import re
 from .essential1 import ESSENTIAL_1_UNITS
 from .essential2 import ESSENTIAL_2_UNITS
 from .essential3 import ESSENTIAL_3_UNITS
+from .essential4 import ESSENTIAL_4_UNITS
+from .essential5 import ESSENTIAL_5_UNITS
+from .essential6 import ESSENTIAL_6_UNITS
 
 BOOKS = {
     "essential1": {
@@ -30,6 +33,27 @@ BOOKS = {
         "short": "Essential 3",
         "level": "B1",
         "units": ESSENTIAL_3_UNITS,
+    },
+    "essential4": {
+        "id": "essential4",
+        "title": "4000 Essential English Words 4",
+        "short": "Essential 4",
+        "level": "B2",
+        "units": ESSENTIAL_4_UNITS,
+    },
+    "essential5": {
+        "id": "essential5",
+        "title": "4000 Essential English Words 5",
+        "short": "Essential 5",
+        "level": "C1",
+        "units": ESSENTIAL_5_UNITS,
+    },
+    "essential6": {
+        "id": "essential6",
+        "title": "4000 Essential English Words 6",
+        "short": "Essential 6",
+        "level": "C2",
+        "units": ESSENTIAL_6_UNITS,
     },
 }
 
@@ -62,7 +86,8 @@ def _mask_example(example: str, word: str) -> str:
     w = _clean(word)
     if not ex or not w:
         return ""
-    pattern = re.compile(rf"\b{re.escape(w)}\b", flags=re.IGNORECASE)
+    # (?<!\w)/(?!\w): "etc." kabi nuqta bilan tugaydigan so'zlar ham ishlaydi
+    pattern = re.compile(rf"(?<!\w){re.escape(w)}(?!\w)", flags=re.IGNORECASE)
     masked, n = pattern.subn("___", ex, count=1)
     if n == 0:
         # fallback: simple replace
